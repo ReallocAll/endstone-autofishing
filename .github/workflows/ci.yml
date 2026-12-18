@@ -21,13 +21,13 @@ jobs:
         if: matrix.plugin == 'armorhide'
         with:
           repository: ReallocAll/endstone-armorhide
-          ref: 9fd95c224de6a69622e389dfac42ac0be5d095d5
+          ref: ea830879f3f15ef69c24a7a81fbb4560bec87ffd
           persist-credentials: false
       - uses: actions/checkout@v7.0.1
         if: matrix.plugin == 'spectator'
         with:
           repository: ReallocAll/endstone-spectator
-          ref: 324a2be7c87360344354721d7102249543b89c6e
+          ref: 5335380154a90a0e51d03e5e750f65a70d71d2de
           persist-credentials: false
       - uses: actions/checkout@v7.0.1
         if: matrix.plugin == 'autofishing'
@@ -50,6 +50,9 @@ jobs:
           uv venv --python 3.13
           uv pip install -e . "bedrock-protocol==${CODEC}" "endstone==0.11.18" pytest ruff
           .venv/bin/python -c 'import bedrock_protocol as p; print(sorted(int(n[1:]) for n in vars(p) if n.startswith("v") and n[1:].isdigit()))'
+          if [[ "$PLUGIN" == antidupe ]]; then
+            .venv/bin/python -c 'import bedrock_protocol as p; c=p.v2193; print(c.packets[36].__annotations__); print([n for n in vars(p) if "Action" in n]); print(getattr(p, "PlayerActionType", None))'
+          fi
           if [[ "$PLUGIN" == armorhide || "$PLUGIN" == spectator ]]; then
             .venv/bin/python -B -m unittest discover -s tests
           else
