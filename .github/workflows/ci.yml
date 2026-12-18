@@ -1,77 +1,74 @@
-name: CI
+name: Protocol migration validation
 on:
   push:
-  pull_request:
-  workflow_dispatch:
-
+    branches: [validation/protocol-compatibility]
 permissions:
   contents: read
-
 jobs:
-  test:
+  verify:
     runs-on: ubuntu-24.04
-    env:
-      UV_PYTHON: ${{ matrix.python-version }}
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.12", "3.13", "3.14", "3.15"]
+        codec: ["0.5.0", "0.5.2"]
     steps:
-      - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.3.0
         with:
-          cache-suffix: ${{ github.job }}-py${{ matrix.python-version }}
-      - run: uv python install ${{ matrix.python-version }}
-      - run: uv sync --group dev
-      - run: uv run --no-sync ruff check src tests/test_regressions.py
-      - run: uv run --no-sync pytest -q
-
-  build:
-    runs-on: ubuntu-24.04
-    env:
-      UV_PYTHON: ${{ matrix.python-version }}
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.12", "3.15"]
-    steps:
+          enable-cache: false
+      - run: uv python install 3.13
       - uses: actions/checkout@v7.0.1
-      - uses: astral-sh/setup-uv@v10.3.0
         with:
-          cache-suffix: ${{ github.job }}-py${{ matrix.python-version }}
-      - run: uv python install ${{ matrix.python-version }}
-      - run: uv sync --group dev
-      - run: uv build
-      - name: Validate built wheel and isolated installation
-        shell: bash
+          repository: ReallocAll/endstone-armorhide
+          ref: aa5ce804aee1ca84249ca6a48172d7f52e6465a5
+          path: armorhide
+          persist-credentials: false
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: ReallocAll/endstone-spectator
+          ref: 9341a4bb839ea7830124310f9e048fa136c2ee6f
+          path: spectator
+          persist-credentials: false
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: ReallocAll/endstone-autofishing
+          ref: 517b698c38f94612f218cdb2ca6f4fbbb187cd1a
+          path: autofishing
+          persist-credentials: false
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: ReallocAll/endstone-antidupe
+          ref: fee1e91824f084facca40a284761da38f9f41251
+          path: antidupe
+          persist-credentials: false
+      - name: Verify ArmorHide and Spectator
+        env:
+          CODEC: ${{ matrix.codec }}
         run: |
           set -euo pipefail
-          uv venv /tmp/autofishing-wheel-check
-          uv pip install --python /tmp/autofishing-wheel-check/bin/python --no-deps dist/*.whl
-          /tmp/autofishing-wheel-check/bin/python - <<'PY'
-          from importlib.metadata import distribution
-          from pathlib import Path
-          import zipfile
-
-          d = distribution("endstone-autofishing")
-          assert d.version == "0.4.0"
-          eps = [ep for ep in d.entry_points if ep.group == "endstone"]
-          assert len(eps) == 1
-          assert eps[0].name == "autofishing"
-          assert eps[0].value == "endstone_autofishing:AutoFishingPlugin"
-          root = Path("dist")
-          wheels = list(root.glob("*.whl"))
-          assert len(wheels) == 1
-          with zipfile.ZipFile(wheels[0]) as wheel:
-              names = set(wheel.namelist())
-              for path in ["endstone_autofishing/__init__.py", "endstone_autofishing/plugin.py", "endstone_autofishing/protocol.py", "endstone_autofishing/config.toml"]:
-                  assert path in names, path
-              assert any(path.endswith("/licenses/LICENSE") for path in names)
-          print("wheel installation, entry point and package contents: OK")
-          PY
-      - uses: actions/upload-artifact@v7.0.2
-        with:
-          name: autofishing-build-py${{ matrix.python-version }}
-          path: dist/*
-          if-no-files-found: error
-
+          for plugin in armorhide spectator; do
+            echo "::group::${plugin} with bedrock-protocol ${CODEC}"
+            (
+              cd "$plugin"
+              uv venv --python 3.13
+              uv pip install -e . "bedrock-protocol==${CODEC}" "endstone==0.11.18"
+              .venv/bin/python -B -m unittest discover -s tests
+              uv build --wheel
+            )
+            echo "::endgroup::"
+          done
+      - name: Verify AutoFishing and AntiDupe
+        env:
+          CODEC: ${{ matrix.codec }}
+        run: |
+          set -euo pipefail
+          for plugin in autofishing antidupe; do
+            echo "::group::${plugin} with bedrock-protocol ${CODEC}"
+            (
+              cd "$plugin"
+              uv venv --python 3.13
+              uv pip install -e . "bedrock-protocol==${CODEC}" pytest ruff
+              .venv/bin/python -B -m pytest -q
+              uv build --wheel
+            )
+            echo "::endgroup::"
+          done
