@@ -2,7 +2,7 @@
 
 A pure-Python automatic fishing plugin for Minecraft Bedrock Dedicated Server (BDS) through Endstone. It uses event-driven, per-player fishing sessions and avoids scanning world entities or polling every connected player.
 
-**Version:** 0.4.0 · **Python:** CPython 3.12 or newer · **Endstone API:** 0.11 · **Verified protocol:** BDS 1.26.51.1 (2193). Other protocol versions use the exact or nearest lower codec from `bedrock-protocol>=0.5.0`. Actual fishing compatibility depends on the packet layout.
+**Version:** 0.4.0 · **Python:** CPython 3.12 or newer · **Endstone API:** 0.11 · **Verified protocol:** BDS 1.26.51.1 (2193). Other protocol versions use the exact or nearest lower codec from `bedrock-protocol>=0.5.1`. Actual fishing compatibility depends on the packet layout.
 
 ## Features
 
