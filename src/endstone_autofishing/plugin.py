@@ -29,6 +29,7 @@ PHASE_MANUAL_PENDING = "manual_pending"
 PHASE_WAITING_HOOK = "waiting_hook"
 PHASE_WAITING_BITE = "waiting_bite"
 PHASE_BITE = "bite"
+PHASE_WAITING_REEL = "waiting_reel"
 PHASE_RECAST_DELAY = "recast_delay"
 PHASE_READY = "ready"
 
@@ -153,6 +154,8 @@ class AutoFishingPlugin(Plugin):
         self._pid_auth = self._wire.auth_type.ID
         self._pid_inventory = self._wire.inventory_type.ID
         self._pid_actor_event = self._wire.actor_event_type.ID
+        self._pid_inventory_content = self._wire.inventory_content_type.ID
+        self._pid_inventory_slot = self._wire.inventory_slot_type.ID
         self._hooktime_event_id = int(self._wire.hooktime)
 
         tolerance = max(0.0, float(self._cfg("general", "movement-tolerance", 0.45)))
@@ -348,6 +351,33 @@ class AutoFishingPlugin(Plugin):
         self._remove_session(runtime_id)
         if self._protocol_log:
             self.logger.info(f"[protocol] manual ItemUse produced no fishing hook runtime={runtime_id}; idle")
+
+    def _schedule_reel_timeout(self, session: FishingSession) -> None:
+        runtime_id = session.player_runtime_id
+        token = session.token
+        hook_id = session.hook_runtime_id
+        self.server.scheduler.run_task(
+            self,
+            lambda: self._reel_timeout(runtime_id, token, hook_id),
+            delay=60,
+        )
+
+    def _reel_timeout(self, runtime_id: int, token: int, hook_id: int | None) -> None:
+        if self._perf_enabled:
+            self._perf.scheduler_callbacks += 1
+        if self._shutting_down:
+            return
+        session = self._sessions.get(runtime_id)
+        if (
+            session is None
+            or session.token != token
+            or session.phase != PHASE_WAITING_REEL
+            or session.hook_runtime_id != hook_id
+        ):
+            return
+        if self._perf_enabled:
+            self._perf.scheduler_sessions_processed += 1
+        self._remove_session(runtime_id, "收杆未确认")
 
     def _schedule_recast(self, session: FishingSession) -> None:
         runtime_id = session.player_runtime_id
@@ -582,8 +612,15 @@ class AutoFishingPlugin(Plugin):
         session = self._sessions.get(player_runtime_id)
         if session is None or session.hook_runtime_id != hook_runtime_id:
             return
-        # If this was our synthetic reel, the mapping is removed before BDS removes
-        # the hook. Reaching here therefore means the hook disappeared unexpectedly.
+        if session.phase == PHASE_WAITING_REEL:
+            session.hook_runtime_id = None
+            session.phase = PHASE_RECAST_DELAY
+            self._schedule_recast(session)
+            if self._protocol_log:
+                self.logger.info(
+                    f"[protocol] reel confirmed hook={hook_runtime_id} player_runtime={player_runtime_id}"
+                )
+            return
         self._remove_session(player_runtime_id)
         if self._protocol_log:
             self.logger.info(
@@ -671,12 +708,8 @@ class AutoFishingPlugin(Plugin):
             self.logger.info(f"[protocol] injected action={action} runtime={runtime_id} bytes={len(event.payload)}")
 
         if action == "reel":
-            if session.hook_runtime_id is not None:
-                self._hook_owners.pop(session.hook_runtime_id, None)
-            session.hook_runtime_id = None
-            session.phase = PHASE_RECAST_DELAY
-            self._unindex_waiting(session)
-            self._schedule_recast(session)
+            session.phase = PHASE_WAITING_REEL
+            self._schedule_reel_timeout(session)
         else:
             session.phase = PHASE_WAITING_HOOK
             self._index_waiting(session)
@@ -696,7 +729,7 @@ class AutoFishingPlugin(Plugin):
         # to one integer comparison + dict truthiness for the overwhelmingly common
         # unrelated/idle cases. A native packet-id filter is the remaining long-term
         # optimization outside this plugin's public Python API.
-        if packet_id != self._pid_actor_event:
+        if packet_id not in (self._pid_actor_event, self._pid_inventory_content, self._pid_inventory_slot):
             if self._perf_enabled:
                 self._perf.packet_send_unrelated_fast_return += 1
             return
@@ -712,7 +745,22 @@ class AutoFishingPlugin(Plugin):
             return
         runtime_id = self._runtime_id(player)
         session = self._sessions.get(runtime_id)
-        if session is None or not session.session_active or session.hook_runtime_id is None:
+        if session is None:
+            return
+        if packet_id != self._pid_actor_event:
+            try:
+                refreshed = self._wire.refresh_item(packet_id, event.payload, session.template)
+            except ProtocolError:
+                return
+            if refreshed is False:
+                self._remove_session(runtime_id, "鱼竿发生变化")
+            elif refreshed and self._protocol_log:
+                item = session.template.transaction.transaction.item
+                self.logger.info(
+                    f"[protocol] rod synced runtime={runtime_id} net_id={item.net_id_variant}"
+                )
+            return
+        if not session.session_active or session.hook_runtime_id is None:
             return
         if self._perf_enabled:
             self._perf.actor_event_logic_entries += 1
@@ -724,7 +772,7 @@ class AutoFishingPlugin(Plugin):
             return
         if hook_runtime_id != session.hook_runtime_id or actor_event != self._hooktime_event_id:
             return
-        if session.pending_use is not None:
+        if session.phase != PHASE_WAITING_BITE or session.pending_use is not None:
             return
 
         session.pending_use = "reel"

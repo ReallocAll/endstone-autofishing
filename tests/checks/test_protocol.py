@@ -41,6 +41,33 @@ for version in (2168, 2193, 2225, 2259):
         expect_error(lambda: wire.inject(codec.encode(auth), template))
     expect_error(lambda: wire.learn(codec.encode(wire.inventory_type())))
     expect_error(lambda: wire.inject(b"", template))
+    # Server inventory events are authoritative for the complete rod descriptor,
+    # including its hook NBT and network stack ID. Ignore unrelated slots.
+    base_item = bp.SerializedNetworkItemStackDescriptor(id=395, stack_size=1, net_id_variant=1)
+    tx = tx_type(slot=2, item=base_item)
+    rod_template = wire.learn(codec.encode(wire.inventory_type(variant_transaction=tx)))
+    updated = bp.SerializedNetworkItemStackDescriptor(
+        id=395, stack_size=1, net_id_variant=2, user_data_buffer=b"FishingHookId"
+    )
+    ordinary = bp.SerializedNetworkItemStackDescriptor()
+    content = wire.inventory_content_type(slots=[ordinary, ordinary, updated])
+    assert wire.refresh_item(wire.inventory_content_type.ID, codec.encode(content), rod_template) is True
+    assert rod_template.transaction.transaction.item == updated
+    before = rod_template.transaction.transaction.item
+    unrelated = wire.inventory_slot_type(slot=1, item=base_item)
+    assert wire.refresh_item(wire.inventory_slot_type.ID, codec.encode(unrelated), rod_template) is None
+    assert rod_template.transaction.transaction.item == before
+    newer = bp.SerializedNetworkItemStackDescriptor(
+        id=395, stack_size=1, net_id_variant=3, user_data_buffer=b""
+    )
+    change = wire.inventory_slot_type(slot=2, item=newer)
+    assert wire.refresh_item(wire.inventory_slot_type.ID, codec.encode(change), rod_template) is True
+    assert rod_template.transaction.transaction.item == newer
+    changed_rod = bp.SerializedNetworkItemStackDescriptor(id=0, stack_size=0)
+    change = wire.inventory_slot_type(slot=2, item=changed_rod)
+    assert wire.refresh_item(wire.inventory_slot_type.ID, codec.encode(change), rod_template) is False
+    assert rod_template.transaction.transaction.item == newer
+
     actor = wire.actor_event_type(runtime_id=0x123456789, event_id=wire.hooktime)
     assert wire.actor_event(codec.encode(actor)) == (actor.runtime_id, int(wire.hooktime))
 

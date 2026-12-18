@@ -48,6 +48,7 @@ from endstone_autofishing.plugin import (
     PHASE_MANUAL_PENDING,
     PHASE_READY,
     PHASE_RECAST_DELAY,
+    PHASE_WAITING_REEL,
     PHASE_WAITING_BITE,
     PHASE_WAITING_HOOK,
     PerfCounters,
@@ -144,7 +145,9 @@ def auth_packet(flags=(6, 20), tick=1234):
     packet.input_data = [wire.auth_type.InputData(flag) for flag in flags]
     return wire.codec.encode(packet)
 
-inv = wire.inventory_type(variant_transaction=ItemUseInventoryTransaction())
+from bedrock_protocol import SerializedNetworkItemStackDescriptor
+rod_item = SerializedNetworkItemStackDescriptor(id=395, stack_size=1, net_id_variant=1)
+inv = wire.inventory_type(variant_transaction=ItemUseInventoryTransaction(slot=2, item=rod_item))
 packet30 = wire.codec.encode(inv)
 
 def actor_event(runtime_id, event_id):
@@ -207,7 +210,14 @@ def bite_reel_recast(p, player, hook_id, new_hook_id):
     before = recv.payload
     p.on_packet_receive(recv)
     assert recv.payload != before
-    assert s.phase == PHASE_RECAST_DELAY and s.pending_use is None and s.hook_runtime_id is None
+    assert s.phase == PHASE_WAITING_REEL and s.pending_use is None and s.hook_runtime_id == hook_id
+    assert p._hook_owners[hook_id] == player.runtime_id
+    # Another bite while waiting for removal cannot schedule a duplicate reel.
+    p.on_packet_send(send)
+    assert s.pending_use is None and s.phase == PHASE_WAITING_REEL
+    # A real hook-removal event, not packet submission, confirms reel success.
+    p.on_actor_remove(RemoveEvent(Actor(player, hook_id)))
+    assert s.phase == PHASE_RECAST_DELAY and s.hook_runtime_id is None
 
     # Includes stale manual-start timeout + the real recast one-shot. The stale
     # callback must not disturb the active session.
@@ -328,6 +338,8 @@ sc = manual_start(p4, c, 5001)
 # Simulate a successful reel then recast injection that produced no immediate hook.
 p4.on_packet_send(PacketEvent(c, 27, actor_event(5001, 13)))
 p4.on_packet_receive(PacketEvent(c, 144, auth_packet(tick=300)))
+assert sc.phase == PHASE_WAITING_REEL
+p4.on_actor_remove(RemoveEvent(Actor(c, 5001)))
 p4.server.scheduler.run_all()  # recast -> ready
 p4.on_packet_receive(PacketEvent(c, 144, auth_packet(tick=301)))  # cast -> waiting_hook
 assert sc.phase == PHASE_WAITING_HOOK
@@ -337,3 +349,19 @@ p4.on_actor_spawn(SpawnEvent(Actor(c, 5002)))  # late hook from previous cast
 assert sc.phase == PHASE_WAITING_BITE and sc.hook_runtime_id == 5002
 assert sc.pending_use is None
 print("late-hook retry race test: OK")
+
+
+# ---------------------------------------------------------------------------
+# Missing hook removal never becomes a successful reel or a new cast.
+# ---------------------------------------------------------------------------
+q = FakePlayer("Q", 404, "xuid-q")
+p5 = make_plugin([q]); p5.data_folder = tempfile.mkdtemp(); enable(p5, q)
+sq = manual_start(p5, q, 6001)
+p5.on_packet_send(PacketEvent(q, 27, actor_event(6001, 13)))
+p5.on_packet_receive(PacketEvent(q, 144, auth_packet(tick=404)))
+assert sq.phase == PHASE_WAITING_REEL and p5._hook_owners[6001] == q.runtime_id
+p5.server.scheduler.run_all()  # stale manual timeout and reel-confirm timeout
+assert q.runtime_id not in p5._sessions
+assert q.runtime_id in p5._enabled_runtime_ids
+assert not p5.server.scheduler.tasks
+print("unconfirmed reel never recasts: OK")

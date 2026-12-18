@@ -35,6 +35,9 @@ class FishingWire:
         packets = {packet.__name__: packet for packet in self.codec.packets.values()}
         self.auth_type = packets["PlayerAuthInputPacket"]
         self.inventory_type = packets["InventoryTransactionPacket"]
+        self.inventory_content_type = packets["InventoryContentPacket"]
+        self.inventory_slot_type = packets["InventorySlotPacket"]
+        self.player_inventory_id = self.inventory_content_type().inventory_id
         self.actor_event_type = packets["ActorEventPacket"]
         flags = self.auth_type.InputData
         self.interaction = flags.PERFORM_ITEM_INTERACTION
@@ -113,6 +116,32 @@ class FishingWire:
             return self.codec.encode(packet)
         except (bp.EncodeError, TypeError, ValueError) as exc:
             raise ProtocolError(str(exc)) from exc
+
+    def refresh_item(self, packet_id: int, payload: bytes, template: UseTemplate) -> bool | None:
+        """Use the server's current inventory descriptor for the learned item-use action.
+
+        Return None for unrelated inventory updates, False if the held item
+        changed, and True after replacing the descriptor.
+        """
+        transaction = template.transaction.transaction
+        slot = int(transaction.slot)
+        if packet_id == self.inventory_content_type.ID:
+            packet = self._decode(self.inventory_content_type, payload)
+            if packet.inventory_id != self.player_inventory_id or not 0 <= slot < len(packet.slots):
+                return None
+            item = packet.slots[slot]
+        elif packet_id == self.inventory_slot_type.ID:
+            packet = self._decode(self.inventory_slot_type, payload)
+            if packet.inventory_id != self.player_inventory_id or int(packet.slot) != slot:
+                return None
+            item = packet.item
+        else:
+            return None
+
+        if int(item.id) != int(transaction.item.id) or int(item.stack_size) != int(transaction.item.stack_size):
+            return False
+        transaction.item = item
+        return True
 
     def actor_event(self, payload: bytes) -> tuple[int, int]:
         packet = self._decode(self.actor_event_type, payload)
