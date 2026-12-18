@@ -11,64 +11,48 @@ jobs:
       fail-fast: false
       matrix:
         codec: ["0.5.0", "0.5.2"]
+        plugin: [armorhide, spectator, autofishing, antidupe]
     steps:
       - uses: astral-sh/setup-uv@v10.3.0
         with:
           enable-cache: false
       - run: uv python install 3.13
       - uses: actions/checkout@v7.0.1
+        if: matrix.plugin == 'armorhide'
         with:
           repository: ReallocAll/endstone-armorhide
-          ref: aa5ce804aee1ca84249ca6a48172d7f52e6465a5
-          path: armorhide
+          ref: 9fd95c224de6a69622e389dfac42ac0be5d095d5
           persist-credentials: false
       - uses: actions/checkout@v7.0.1
+        if: matrix.plugin == 'spectator'
         with:
           repository: ReallocAll/endstone-spectator
-          ref: 9341a4bb839ea7830124310f9e048fa136c2ee6f
-          path: spectator
+          ref: 324a2be7c87360344354721d7102249543b89c6e
           persist-credentials: false
       - uses: actions/checkout@v7.0.1
+        if: matrix.plugin == 'autofishing'
         with:
           repository: ReallocAll/endstone-autofishing
           ref: 517b698c38f94612f218cdb2ca6f4fbbb187cd1a
-          path: autofishing
           persist-credentials: false
       - uses: actions/checkout@v7.0.1
+        if: matrix.plugin == 'antidupe'
         with:
           repository: ReallocAll/endstone-antidupe
-          ref: fee1e91824f084facca40a284761da38f9f41251
-          path: antidupe
+          ref: 3a024a7d7563d2a2c7c59df3132d4fc8d1e3c3a4
           persist-credentials: false
-      - name: Verify ArmorHide and Spectator
+      - name: Verify and build
         env:
           CODEC: ${{ matrix.codec }}
+          PLUGIN: ${{ matrix.plugin }}
         run: |
           set -euo pipefail
-          for plugin in armorhide spectator; do
-            echo "::group::${plugin} with bedrock-protocol ${CODEC}"
-            (
-              cd "$plugin"
-              uv venv --python 3.13
-              uv pip install -e . "bedrock-protocol==${CODEC}" "endstone==0.11.18"
-              .venv/bin/python -B -m unittest discover -s tests
-              uv build --wheel
-            )
-            echo "::endgroup::"
-          done
-      - name: Verify AutoFishing and AntiDupe
-        env:
-          CODEC: ${{ matrix.codec }}
-        run: |
-          set -euo pipefail
-          for plugin in autofishing antidupe; do
-            echo "::group::${plugin} with bedrock-protocol ${CODEC}"
-            (
-              cd "$plugin"
-              uv venv --python 3.13
-              uv pip install -e . "bedrock-protocol==${CODEC}" pytest ruff
-              .venv/bin/python -B -m pytest -q
-              uv build --wheel
-            )
-            echo "::endgroup::"
-          done
+          uv venv --python 3.13
+          uv pip install -e . "bedrock-protocol==${CODEC}" "endstone==0.11.18" pytest ruff
+          .venv/bin/python -c 'import bedrock_protocol as p; print(sorted(int(n[1:]) for n in vars(p) if n.startswith("v") and n[1:].isdigit()))'
+          if [[ "$PLUGIN" == armorhide || "$PLUGIN" == spectator ]]; then
+            .venv/bin/python -B -m unittest discover -s tests
+          else
+            .venv/bin/python -B -m pytest -q
+          fi
+          uv build --wheel
