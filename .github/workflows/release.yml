@@ -78,7 +78,7 @@ jobs:
 
           ## Compatibility
 
-          - Python 3.11–3.15: plugin code, tests, and wheel building verified.
+          - Python 3.12–3.15: plugin code, tests, and wheel building verified.
           - Endstone API 0.11; an Endstone build matching your Python version is required.
           - BDS 1.26.51.1 (protocol 2193) is the verified baseline. Other protocol versions are not independently verified.
           - CPython 3.15 with a live Endstone/BDS runtime has not been validated by this CI.

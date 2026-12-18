@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import struct
 import sys
 import tempfile
 import types
@@ -53,7 +52,8 @@ from endstone_autofishing.plugin import (
     PHASE_WAITING_HOOK,
     PerfCounters,
 )
-from endstone_autofishing.protocol import write_uvarint, zigzag_encode_32
+from endstone_autofishing.protocol import FishingWire
+from bedrock_protocol import ItemUseInventoryTransaction
 
 
 @dataclass
@@ -137,23 +137,18 @@ class PlayerEvent:
     def __init__(self, player): self.player = player
 
 
-def auth_packet(flags=(6, 20), tick=1234):
-    tail = b"\x00\x00\x00\x00\x00" + bytes(range(28))
-    out = bytearray(struct.pack("<8f", 1, 2, 3, 4, 0, 0, 5, 6))
-    out += write_uvarint(len(flags))
-    for flag in flags:
-        out += write_uvarint(zigzag_encode_32(flag))
-    out += write_uvarint(1) + write_uvarint(0) + write_uvarint(0)
-    out += struct.pack("<2f", 7, 8)
-    out += write_uvarint(tick)
-    out += struct.pack("<3f", 9, 10, 11)
-    out += tail
-    return bytes(out)
+wire = FishingWire(2193)
 
-packet30 = b"\x00\x00" + write_uvarint(2) + b"ITEM_USE_BODY_2193"
+def auth_packet(flags=(6, 20), tick=1234):
+    packet = wire.auth_type(client_tick=tick)
+    packet.input_data = [wire.auth_type.InputData(flag) for flag in flags]
+    return wire.codec.encode(packet)
+
+inv = wire.inventory_type(variant_transaction=ItemUseInventoryTransaction())
+packet30 = wire.codec.encode(inv)
 
 def actor_event(runtime_id, event_id):
-    return write_uvarint(runtime_id) + bytes((event_id, 0))
+    return wire.codec.encode(wire.actor_event_type(runtime_id=runtime_id, event_id=type(wire.hooktime)(event_id)))
 
 
 def make_plugin(players):

@@ -1,5 +1,5 @@
 # Endstone AutoFishing v0.4.0
-# Target: Endstone 0.11.x + BDS 1.26.51.1 (protocol 2193)
+# Target: Endstone 0.11.x; packet definitions are selected by bedrock-protocol.
 
 [general]
 # Maximum horizontal distance from the position of the manual cast that started the current fishing session.
@@ -24,16 +24,8 @@ cast-retry-seconds = 4.0
 # an automatic session. This prevents a manual reel from being mistaken for a cast.
 manual-start-timeout-seconds = 2.0
 
-[protocol]
-# BDS 1.26.51.1 / protocol 2193 values. Built-in values take precedence on protocol 2193.
-player-auth-input-packet-id = 144
-inventory-transaction-packet-id = 30
-actor-event-packet-id = 27
-item-interact-flag = 34
-fish-hooktime-event-id = 13
-block-action-flag = 35
-item-stack-request-flag = 36
-predicted-vehicle-flag = 45
+# Packet IDs and input flags are now provided by bedrock-protocol.
+# Legacy [protocol] overrides are no longer needed.
 
 [debug]
 # Off by default. Enable only when diagnosing protocol/calibration issues.

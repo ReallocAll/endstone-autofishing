@@ -2,7 +2,7 @@
 
 A pure-Python automatic fishing plugin for Minecraft Bedrock Dedicated Server (BDS) through Endstone. It uses event-driven, per-player fishing sessions and avoids scanning world entities or polling every connected player.
 
-**Version:** 0.4.0 · **Python:** 3.11–3.15 (code-tested) · **Endstone API:** 0.11 · **Verified protocol:** BDS 1.26.51.1 (2193). Protocol values for other BDS builds are configurable but not independently verified.
+**Version:** 0.4.0 · **Python:** CPython 3.12 or newer · **Endstone API:** 0.11 · **Verified protocol:** BDS 1.26.51.1 (2193). Other protocol versions use the exact or nearest lower codec from `bedrock-protocol>=0.5.0`. Actual fishing compatibility depends on the packet layout.
 
 ## Features
 
@@ -52,7 +52,7 @@ protocol-log = false
 performance-counters = false
 ```
 
-See [`src/endstone_autofishing/config.toml`](src/endstone_autofishing/config.toml) for packet IDs and additional comments. Player opt-ins are stored in the plugin data directory as `armed_players.json` under the existing `{"xuids": [...]}` format. **Never commit this runtime data file.**
+See [`src/endstone_autofishing/config.toml`](src/endstone_autofishing/config.toml) for configuration details. Old protocol ID overrides are obsolete; the selected codec now supplies packet IDs and input flags. Player opt-ins are stored in the plugin data directory as `armed_players.json` under the existing `{"xuids": [...]}` format. **Never commit this runtime data file.**
 
 ## Development
 

@@ -22,13 +22,7 @@ from endstone.event import (
 )
 from endstone.plugin import Plugin
 
-from .protocol import (
-    ProtocolError,
-    UseTemplate,
-    inject_learned_use,
-    learn_use_template_from_inventory_transaction,
-    parse_actor_event,
-)
+from .protocol import FishingWire, ProtocolError, UseTemplate
 
 
 PHASE_MANUAL_PENDING = "manual_pending"
@@ -155,31 +149,11 @@ class AutoFishingPlugin(Plugin):
             return default
 
     def _cache_config(self) -> None:
-        try:
-            protocol_2193 = int(self.server.protocol_version) == 2193
-        except Exception:
-            protocol_2193 = False
-
-        if protocol_2193:
-            self._pid_auth = 144
-            self._pid_inventory = 30
-            self._pid_actor_event = 27
-            self._item_interact_flag = 34
-            self._hooktime_event_id = 13
-            self._blocked_flags = frozenset((35, 36, 45))
-        else:
-            self._pid_auth = int(self._cfg("protocol", "player-auth-input-packet-id", 144))
-            self._pid_inventory = int(self._cfg("protocol", "inventory-transaction-packet-id", 30))
-            self._pid_actor_event = int(self._cfg("protocol", "actor-event-packet-id", 27))
-            self._item_interact_flag = int(self._cfg("protocol", "item-interact-flag", 34))
-            self._hooktime_event_id = int(self._cfg("protocol", "fish-hooktime-event-id", 13))
-            self._blocked_flags = frozenset(
-                (
-                    int(self._cfg("protocol", "block-action-flag", 35)),
-                    int(self._cfg("protocol", "item-stack-request-flag", 36)),
-                    int(self._cfg("protocol", "predicted-vehicle-flag", 45)),
-                )
-            )
+        self._wire = FishingWire(int(self.server.protocol_version))
+        self._pid_auth = self._wire.auth_type.ID
+        self._pid_inventory = self._wire.inventory_type.ID
+        self._pid_actor_event = self._wire.actor_event_type.ID
+        self._hooktime_event_id = int(self._wire.hooktime)
 
         tolerance = max(0.0, float(self._cfg("general", "movement-tolerance", 0.45)))
         self._movement_tolerance_sq = tolerance * tolerance
@@ -654,11 +628,7 @@ class AutoFishingPlugin(Plugin):
                 return
             raw = event.payload
             try:
-                template = learn_use_template_from_inventory_transaction(
-                    raw,
-                    self._item_interact_flag,
-                    encoding="zigzag",
-                )
+                template = self._wire.learn(raw)
             except ProtocolError as exc:
                 if self._protocol_log:
                     self.logger.info(
@@ -668,7 +638,7 @@ class AutoFishingPlugin(Plugin):
             session = self._new_manual_session(player, runtime_id, template)
             if self._protocol_log:
                 self.logger.info(
-                    f"[protocol] manual rod use runtime={runtime_id} packed={len(template.packed_transaction)}"
+                    f"[protocol] manual rod use runtime={runtime_id}"
                 )
             return
 
@@ -688,11 +658,7 @@ class AutoFishingPlugin(Plugin):
 
         action = session.pending_use
         try:
-            event.payload = inject_learned_use(
-                event.payload,
-                session.template,
-                blocked_flags=self._blocked_flags,
-            )
+            event.payload = self._wire.inject(event.payload, session.template)
         except ProtocolError as exc:
             if self._protocol_log:
                 self.logger.info(f"[protocol] use injection skipped runtime={runtime_id}: {exc}")
@@ -753,7 +719,7 @@ class AutoFishingPlugin(Plugin):
             self._perf_player_callbacks[runtime_id] = self._perf_player_callbacks.get(runtime_id, 0) + 1
 
         try:
-            hook_runtime_id, actor_event = parse_actor_event(event.payload)
+            hook_runtime_id, actor_event = self._wire.actor_event(event.payload)
         except ProtocolError:
             return
         if hook_runtime_id != session.hook_runtime_id or actor_event != self._hooktime_event_id:
